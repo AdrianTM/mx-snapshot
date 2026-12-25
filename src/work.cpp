@@ -77,6 +77,20 @@ QString loggedInUserName()
     return Cmd::loggedInUserName();
 }
 
+bool writeExcludeList(QTemporaryFile &file, const QStringList &paths)
+{
+    if (!file.open() || file.fileName().isEmpty()) {
+        return false;
+    }
+    for (const QString &path : paths) {
+        const QByteArray encoded = path.toLocal8Bit();
+        if (file.write(encoded) != encoded.size() || file.write("\0", 1) != 1) {
+            return false;
+        }
+    }
+    return file.flush();
+}
+
 quint64 parseDuKilobytes(const QString &output, bool *ok)
 {
     const QStringList lines = output.split('\n', Qt::SkipEmptyParts);
@@ -2204,15 +2218,8 @@ quint64 Work::getRequiredSpace()
     quint64 excl_size = 0;
     if (!excludes.isEmpty()) {
         QTemporaryFile excludeList;
-        excludeList.setAutoRemove(true);
-        if (!excludeList.open()) {
-            ok = false;
-        } else {
-            for (const QString &path : excludes) {
-                excludeList.write(path.toLocal8Bit());
-                excludeList.write("\0", 1);
-            }
-            excludeList.flush();
+        ok = writeExcludeList(excludeList, excludes);
+        if (ok) {
             QStringList duArgs = settings->live ? QStringList {"-sc", "-P", "--apparent-size"}
                                                 : QStringList {"-sxc", "-P"};
             duArgs << "--files0-from=" + excludeList.fileName();
