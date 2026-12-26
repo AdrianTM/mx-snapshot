@@ -366,6 +366,18 @@ if(BUILD_TESTS)
     set_common_properties(test-cmd)
     add_test(NAME cmd COMMAND test-cmd)
 
+    add_executable(test-excludesutils
+        tests/test_excludesutils.cpp
+        src/excludesutils.cpp
+        src/cmd.cpp
+        src/elevationbroker.cpp
+        src/messagehandler.cpp
+    )
+    target_link_libraries(test-excludesutils Qt6::Core Qt6::Test Qt6::Widgets)
+    target_include_directories(test-excludesutils PRIVATE src)
+    set_common_properties(test-excludesutils)
+    add_test(NAME excludesutils COMMAND test-excludesutils)
+
     add_executable(test-filesystemutils
         tests/test_filesystemutils.cpp
         src/filesystemutils.cpp
