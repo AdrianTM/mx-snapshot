@@ -95,7 +95,8 @@ private:
     [[nodiscard]] bool resetSnapdIdentity();
 
     // File operations
-    [[nodiscard]] bool replaceStringsInFile(const QString &path, const QList<QPair<QByteArray, QString>> &replacements);
+    [[nodiscard]] bool updateMenuFile(const QString &path, const QList<QPair<QByteArray, QString>> &replacements,
+                                      const QStringList &appendLines = {});
 
     // ISO creation helpers
     [[nodiscard]] bool makeChecksum(Work::HashType hash_type, const QString &folder, const QString &file_name);

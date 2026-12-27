@@ -1637,31 +1637,26 @@ bool Work::replaceMenuStrings()
     QString fullDistroNameSpace = settings->fullDistroName;
     fullDistroNameSpace.replace("_", " ");
 
-    // Guard each grub file with an existence check: templates don't all ship
-    // every file, and the grubenv append below would otherwise create a stray
-    // grubenv.cfg in the ISO via the >> redirection.
-    const QString grub_cfg {"/iso-template/boot/grub/grub.cfg"};
-    const bool haveGrubCfg = QFileInfo::exists(settings->workDir + grub_cfg);
     const QString distro = settings->projectName + "-" + settings->distroVersion;
-    const QString grubenv_cfg {"/iso-template/boot/grub/grubenv.cfg"};
-    const QString grubEnvParameter {"(lang|kbd|kbvar|kbopt|tz)=[^[:space:]]*"};
-    // bootOptions ($1) and the target file ($2) are passed as bash positional
-    // parameters so the shell never parses them as code (no injection through a
-    // crafted work dir or kernel option). $1 is intentionally left unquoted in
-    // printf: word splitting emits one option per line, while positional expansion
-    // still prevents command-substitution/quote injection in the value.
-    if (QFileInfo::exists(settings->workDir + grubenv_cfg)) {
-        const QString grubenv_script = "printf '%s\\n' $1 | grep -E '^" + grubEnvParameter + "' >> \"$2\"";
-        shell.proc("/bin/bash", {"-c", grubenv_script, "_", settings->bootOptions, settings->workDir + grubenv_cfg});
+    const QString grubCfg = settings->workDir + "/iso-template/boot/grub/grub.cfg";
+    const QString grubEnv = settings->workDir + "/iso-template/boot/grub/grubenv.cfg";
+    QStringList options = settings->bootOptions.simplified().split(' ', Qt::SkipEmptyParts);
+    if (QFileInfo::exists(grubEnv)) {
+        static const QRegularExpression parameter("^(lang|kbd|kbvar|kbopt|tz)=");
+        const QStringList envOptions = options.filter(parameter);
+        if (!envOptions.isEmpty()) {
+            if (!updateMenuFile(grubEnv, {}, envOptions)) {
+                return false;
+            }
+            options.removeIf([](const QString &option) { return parameter.match(option).hasMatch(); });
+        }
     }
-    if (haveGrubCfg) {
-        QString options = settings->bootOptions;
-        options.remove(QRegularExpression("(?:^|\\s)" + grubEnvParameter));
-        if (!replaceStringsInFile(settings->workDir + grub_cfg,
-                                  {{"%DISTRO%", distro}, {"%DISTRO_NAME%", settings->projectName},
-                                   {"%FULL_DISTRO_NAME%", settings->fullDistroName},
-                                   {"%FULL_DISTRO_NAME_SPACE%", fullDistroNameSpace},
-                                   {"%RELEASE_DATE%", settings->releaseDate}, {"%OPTIONS%", options.simplified()}})) {
+    if (QFileInfo::exists(grubCfg)) {
+        if (!updateMenuFile(grubCfg,
+                            {{"%DISTRO%", distro}, {"%DISTRO_NAME%", settings->projectName},
+                             {"%FULL_DISTRO_NAME%", settings->fullDistroName},
+                             {"%FULL_DISTRO_NAME_SPACE%", fullDistroNameSpace},
+                             {"%RELEASE_DATE%", settings->releaseDate}, {"%OPTIONS%", options.join(' ')}})) {
             return false;
         }
     }
@@ -1671,32 +1666,33 @@ bool Work::replaceMenuStrings()
         const QString dir = settings->workDir + "/iso-template/boot/" + loader + "/";
         for (const QString &name : {loader + ".cfg", QString("checkmedia.cfg")}) {
             if (QFileInfo::exists(dir + name)
-                && !replaceStringsInFile(dir + name, {{"%OPTIONS%", settings->bootOptions},
-                                                       {"%CODE_NAME%", settings->codename},
-                                                       {"%FULL_DISTRO_NAME%", settings->fullDistroName},
-                                                       {"%RELEASE_DATE%", settings->releaseDate}})) {
+                && !updateMenuFile(dir + name, {{"%OPTIONS%", settings->bootOptions},
+                                                 {"%CODE_NAME%", settings->codename},
+                                                 {"%FULL_DISTRO_NAME%", settings->fullDistroName},
+                                                 {"%RELEASE_DATE%", settings->releaseDate}})) {
                 return false;
             }
         }
         const QString readme = dir + "readme.msg";
         if (QFileInfo::exists(readme)
-            && !replaceStringsInFile(readme, {{"%FULL_DISTRO_NAME%", settings->fullDistroName},
-                                              {"%RELEASE_DATE%", settings->releaseDate}})) {
+            && !updateMenuFile(readme, {{"%FULL_DISTRO_NAME%", settings->fullDistroName},
+                                        {"%RELEASE_DATE%", settings->releaseDate}})) {
             return false;
         }
     }
 
     QDir themeDir(settings->workDir + "/iso-template/boot/grub/theme");
     for (const QFileInfo &themeFile : themeDir.entryInfoList({"*.txt"}, QDir::Files)) {
-        if (!replaceStringsInFile(themeFile.absoluteFilePath(),
-                                  {{"%ASCII_CODE_NAME%", settings->codename}, {"%DISTRO%", distro}})) {
+        if (!updateMenuFile(themeFile.absoluteFilePath(),
+                            {{"%ASCII_CODE_NAME%", settings->codename}, {"%DISTRO%", distro}})) {
             return false;
         }
     }
     return true;
 }
 
-bool Work::replaceStringsInFile(const QString &path, const QList<QPair<QByteArray, QString>> &replacements)
+bool Work::updateMenuFile(const QString &path, const QList<QPair<QByteArray, QString>> &replacements,
+                          const QStringList &appendLines)
 {
     const auto fail = [this, &path] {
         emit messageBox(BoxType::critical, tr("Error"), tr("Could not update the boot menu file: %1").arg(path));
@@ -1715,6 +1711,12 @@ bool Work::replaceStringsInFile(const QString &path, const QList<QPair<QByteArra
     QByteArray content = original;
     for (const auto &[token, value] : replacements) {
         content.replace(token, value.toUtf8());
+    }
+    if (!appendLines.isEmpty()) {
+        if (!content.isEmpty() && !content.endsWith('\n')) {
+            content.append('\n');
+        }
+        content.append(appendLines.join('\n').toUtf8()).append('\n');
     }
     if (content == original) {
         return true;
