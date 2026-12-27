@@ -95,7 +95,7 @@ private:
     [[nodiscard]] bool resetSnapdIdentity();
 
     // File operations
-    bool replaceStringInFile(const QString &old_text, const QString &new_text, const QString &file_path);
+    [[nodiscard]] bool replaceStringsInFile(const QString &path, const QList<QPair<QByteArray, QString>> &replacements);
 
     // ISO creation helpers
     [[nodiscard]] bool makeChecksum(Work::HashType hash_type, const QString &folder, const QString &file_name);
@@ -111,7 +111,7 @@ private:
     bool rebuildArchisoInitramfs(const QString &archisoPath, const QString &kernelPath);
 
     // Configuration file generation
-    void replaceMenuStrings();
+    [[nodiscard]] bool replaceMenuStrings();
     void writeLsbRelease();
     void writeSnapshotInfo();
     void writeUnsquashfsSize(const QString &text);

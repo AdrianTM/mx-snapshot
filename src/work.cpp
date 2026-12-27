@@ -33,6 +33,7 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSettings>
 #include <QScopeGuard>
 #include <QStandardPaths>
@@ -884,8 +885,12 @@ void Work::copyNewIso()
             qDebug() << "file is " << file;
             if (QFile::exists(file)) {
                 // comment out switch_to_syslinux menus as they don't work when grub is main boot
-                shell.proc("sed", {"-i", "/^[^#]*switch_to_syslinux/s/^/#/",
-                                   settings->workDir + "/iso-template/boot/grub/config/bootmenu.cfg"});
+                const QString menu = settings->workDir + "/iso-template/boot/grub/config/bootmenu.cfg";
+                if (QFileInfo::exists(menu) && !shell.proc("sed", {"-i", "/^[^#]*switch_to_syslinux/s/^/#/", menu})) {
+                    emit messageBox(BoxType::critical, tr("Error"), tr("Could not update the boot menu file: %1").arg(menu));
+                    cleanUp();
+                    return;
+                }
             } else {
                 emit messageBox(BoxType::critical, tr("Error"),
                                 tr("--grub-mbr option specified but boot/grub/i386-pc/eltorito.img is missing from "
@@ -1001,7 +1006,9 @@ void Work::copyNewIso()
         }
     }
 
-    replaceMenuStrings();
+    if (!replaceMenuStrings()) {
+        cleanUp();
+    }
 }
 
 // Create squashfs and then the iso
@@ -1624,7 +1631,7 @@ bool Work::rebuildArchisoInitramfs(const QString &archisoPath, const QString &ke
 }
 
 // Replace text in menu items in grub.cfg, syslinux.cfg, isolinux.cfg
-void Work::replaceMenuStrings()
+bool Work::replaceMenuStrings()
 {
     qDebug() << "+++" << __PRETTY_FUNCTION__ << "+++";
     QString fullDistroNameSpace = settings->fullDistroName;
@@ -1635,15 +1642,7 @@ void Work::replaceMenuStrings()
     // grubenv.cfg in the ISO via the >> redirection.
     const QString grub_cfg {"/iso-template/boot/grub/grub.cfg"};
     const bool haveGrubCfg = QFileInfo::exists(settings->workDir + grub_cfg);
-    if (haveGrubCfg) {
-        replaceStringInFile("%DISTRO%", settings->projectName + "-" + settings->distroVersion,
-                            settings->workDir + grub_cfg);
-        replaceStringInFile("%DISTRO_NAME%", settings->projectName, settings->workDir + grub_cfg);
-        replaceStringInFile("%FULL_DISTRO_NAME%", settings->fullDistroName, settings->workDir + grub_cfg);
-        replaceStringInFile("%FULL_DISTRO_NAME_SPACE%", fullDistroNameSpace, settings->workDir + grub_cfg);
-        replaceStringInFile("%RELEASE_DATE%", settings->releaseDate, settings->workDir + grub_cfg);
-    }
-
+    const QString distro = settings->projectName + "-" + settings->distroVersion;
     const QString grubenv_cfg {"/iso-template/boot/grub/grubenv.cfg"};
     const QString grubEnvParameter {"(lang|kbd|kbvar|kbopt|tz)=[^[:space:]]*"};
     // bootOptions ($1) and the target file ($2) are passed as bash positional
@@ -1658,72 +1657,73 @@ void Work::replaceMenuStrings()
     if (haveGrubCfg) {
         QString options = settings->bootOptions;
         options.remove(QRegularExpression("(?:^|\\s)" + grubEnvParameter));
-        replaceStringInFile("%OPTIONS%", options.simplified(), settings->workDir + grub_cfg);
-    }
-    // The Arch ISO template is GRUB-only — no syslinux / isolinux. Skip
-    // files that aren't present so we don't spam "Failed to open file:"
-    // warnings during snapshots on Arch.
-    const QString syslinux_cfg {"/iso-template/boot/syslinux/syslinux.cfg"};
-    const QString isolinux_cfg {"/iso-template/boot/isolinux/isolinux.cfg"};
-    const QString checkmediasys_cfg {"/iso-template/boot/syslinux/checkmedia.cfg"};
-    const QString checkmediaiso_cfg {"/iso-template/boot/isolinux/checkmedia.cfg"};
-    for (const QString &file : {syslinux_cfg, isolinux_cfg, checkmediaiso_cfg, checkmediasys_cfg}) {
-        const QString fullPath = settings->workDir + file;
-        if (!QFileInfo::exists(fullPath)) {
-            continue;
-        }
-        replaceStringInFile("%OPTIONS%", settings->bootOptions, fullPath);
-        replaceStringInFile("%CODE_NAME%", settings->codename, fullPath);
-    }
-
-    const QString sys_readme = "/iso-template/boot/syslinux/readme.msg";
-    const QString iso_readme = "/iso-template/boot/isolinux/readme.msg";
-    const QStringList cfg_files {syslinux_cfg, isolinux_cfg, sys_readme, iso_readme, checkmediaiso_cfg, checkmediasys_cfg};
-    for (const QString &file : cfg_files) {
-        const QString fullPath = settings->workDir + file;
-        if (!QFileInfo::exists(fullPath)) {
-            continue;
-        }
-        replaceStringInFile("%FULL_DISTRO_NAME%", settings->fullDistroName, fullPath);
-        replaceStringInFile("%RELEASE_DATE%", settings->releaseDate, fullPath);
-    }
-
-    QDir themeDir(settings->workDir + "/iso-template/boot/grub/theme");
-    for (const QFileInfo &themeFile : themeDir.entryInfoList({"*.txt"}, QDir::Files)) {
-        replaceStringInFile("%ASCII_CODE_NAME%", settings->codename, themeFile.absoluteFilePath());
-        replaceStringInFile("%DISTRO%", settings->projectName + "-" + settings->distroVersion,
-                            themeFile.absoluteFilePath());
-    }
-}
-
-// Util function for replacing strings in files
-bool Work::replaceStringInFile(const QString &old_text, const QString &new_text, const QString &file_path)
-{
-    QFile file(file_path);
-    if (!file.open(QIODevice::ReadWrite | QIODevice::Text)) {
-        qWarning() << "Failed to open file:" << file_path;
-        return false;
-    }
-
-    QTextStream stream(&file);
-    QString content = stream.readAll();
-
-    if (content.contains(old_text)) {
-        content.replace(old_text, new_text);
-
-        file.resize(0);
-        stream.seek(0);
-        stream << content;
-        stream.flush();
-
-        if (stream.status() != QTextStream::Ok) {
-            qWarning() << "Failed to write to file:" << file_path;
-            file.close();
+        if (!replaceStringsInFile(settings->workDir + grub_cfg,
+                                  {{"%DISTRO%", distro}, {"%DISTRO_NAME%", settings->projectName},
+                                   {"%FULL_DISTRO_NAME%", settings->fullDistroName},
+                                   {"%FULL_DISTRO_NAME_SPACE%", fullDistroNameSpace},
+                                   {"%RELEASE_DATE%", settings->releaseDate}, {"%OPTIONS%", options.simplified()}})) {
             return false;
         }
     }
 
+    // Some templates (e.g. Arch) ship only GRUB.
+    for (const QString &loader : {QString("syslinux"), QString("isolinux")}) {
+        const QString dir = settings->workDir + "/iso-template/boot/" + loader + "/";
+        for (const QString &name : {loader + ".cfg", QString("checkmedia.cfg")}) {
+            if (QFileInfo::exists(dir + name)
+                && !replaceStringsInFile(dir + name, {{"%OPTIONS%", settings->bootOptions},
+                                                       {"%CODE_NAME%", settings->codename},
+                                                       {"%FULL_DISTRO_NAME%", settings->fullDistroName},
+                                                       {"%RELEASE_DATE%", settings->releaseDate}})) {
+                return false;
+            }
+        }
+        const QString readme = dir + "readme.msg";
+        if (QFileInfo::exists(readme)
+            && !replaceStringsInFile(readme, {{"%FULL_DISTRO_NAME%", settings->fullDistroName},
+                                              {"%RELEASE_DATE%", settings->releaseDate}})) {
+            return false;
+        }
+    }
+
+    QDir themeDir(settings->workDir + "/iso-template/boot/grub/theme");
+    for (const QFileInfo &themeFile : themeDir.entryInfoList({"*.txt"}, QDir::Files)) {
+        if (!replaceStringsInFile(themeFile.absoluteFilePath(),
+                                  {{"%ASCII_CODE_NAME%", settings->codename}, {"%DISTRO%", distro}})) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Work::replaceStringsInFile(const QString &path, const QList<QPair<QByteArray, QString>> &replacements)
+{
+    const auto fail = [this, &path] {
+        emit messageBox(BoxType::critical, tr("Error"), tr("Could not update the boot menu file: %1").arg(path));
+        return false;
+    };
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return fail();
+    }
+    const QByteArray original = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        return fail();
+    }
     file.close();
+
+    QByteArray content = original;
+    for (const auto &[token, value] : replacements) {
+        content.replace(token, value.toUtf8());
+    }
+    if (content == original) {
+        return true;
+    }
+
+    QSaveFile output(path);
+    if (!output.open(QIODevice::WriteOnly) || output.write(content) != content.size() || !output.commit()) {
+        return fail();
+    }
     return true;
 }
 
