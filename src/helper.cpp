@@ -27,6 +27,7 @@
 #include <QHash>
 #include <QProcess>
 #include <QQueue>
+#include <QSaveFile>
 #include <QSocketNotifier>
 
 #include <cstdio>
@@ -226,13 +227,13 @@ void printError(const QString &message)
 
 [[nodiscard]] int writeLiveFile(const QString &relativeName, const QString &content)
 {
-    QFile file(resolveLiveFile(relativeName));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+    QSaveFile file(resolveLiveFile(relativeName));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         printError(QString("Could not write %1").arg(file.fileName()));
         return 1;
     }
     const QByteArray data = content.toUtf8();
-    if (file.write(data) != data.size()) {
+    if (file.write(data) != data.size() || !file.commit()) {
         printError(QString("Could not write %1").arg(file.fileName()));
         return 1;
     }

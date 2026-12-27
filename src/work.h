@@ -113,10 +113,10 @@ private:
 
     // Configuration file generation
     [[nodiscard]] bool replaceMenuStrings();
-    void writeLsbRelease();
+    [[nodiscard]] bool writeLsbRelease();
     void writeSnapshotInfo();
     void writeUnsquashfsSize(const QString &text);
-    void writeVersionFile();
+    [[nodiscard]] bool writeVersionFile();
 
     // Member variables
     Settings *settings;

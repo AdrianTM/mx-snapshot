@@ -1792,16 +1792,19 @@ void Work::setupEnv()
     }
 
     writeSnapshotInfo();
-    // abortIfElevationDenied() routes through cleanUp(), which is not
-    // [[noreturn]] here (see Step 4d) — bail out after each checkpoint.
-    writeVersionFile();
-    abortIfElevationDenied();
-    if (cleanupStarted) {
-        return;
-    }
-    writeLsbRelease();
-    abortIfElevationDenied();
-    if (cleanupStarted) {
+    const auto metadataWritten = [this](bool success, const QString &name) {
+        abortIfElevationDenied();
+        if (cleanupStarted) {
+            return false;
+        }
+        if (!success) {
+            emit messageBox(BoxType::critical, tr("Error"), tr("Could not update the live template: %1").arg(name));
+            cleanUp();
+            return false;
+        }
+        return true;
+    };
+    if (!metadataWritten(writeVersionFile(), "mx-version") || !metadataWritten(writeLsbRelease(), "lsb-release")) {
         return;
     }
 
@@ -1924,7 +1927,7 @@ void Work::setupEnv()
     }
 }
 
-void Work::writeLsbRelease()
+bool Work::writeLsbRelease()
 {
     // The lsb-release template lives under root-owned /usr(/local)/share, so the
     // GUI (unprivileged) cannot write it directly — a plain QFile write silently
@@ -1932,8 +1935,8 @@ void Work::writeLsbRelease()
     // authenticated helper (not the passwordless snapshot-lib): unlike the other
     // snapshot-lib verbs, this writes arbitrary caller-supplied content to a
     // template file, so it requires admin auth. Values are passed as argv (no shell).
-    shell.runHelperAction("write_lsb_release", {settings->projectName, settings->distroVersion, settings->codename},
-                          nullptr, Cmd::QuietMode::Yes);
+    return shell.runHelperAction("write_lsb_release", {settings->projectName, settings->distroVersion, settings->codename},
+                                 nullptr, Cmd::QuietMode::Yes);
 }
 
 // Write date of the snapshot in a "snapshot_created" file
@@ -1942,14 +1945,14 @@ void Work::writeSnapshotInfo()
     Cmd().procAsRoot("snapshot-lib", {"datetime_log"}, nullptr, nullptr, Cmd::QuietMode::Yes);
 }
 
-void Work::writeVersionFile()
+bool Work::writeVersionFile()
 {
     // Same rationale as writeLsbRelease(): the mx-version template is root-owned,
     // so write it through the authenticated helper rather than an unprivileged
     // QFile that silently fails in the GUI. Values are passed as argv and only
     // used as file content.
-    shell.runHelperAction("write_version_file", {settings->fullDistroName, settings->codename, settings->releaseDate},
-                          nullptr, Cmd::QuietMode::Yes);
+    return shell.runHelperAction("write_version_file", {settings->fullDistroName, settings->codename, settings->releaseDate},
+                                 nullptr, Cmd::QuietMode::Yes);
 }
 
 void Work::writeUnsquashfsSize(const QString &text)
